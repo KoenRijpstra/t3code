@@ -678,6 +678,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "realtime-speech",
+    title: msg("Speech-to-speech"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("grok xai realtime voice conversation call speech to speech vad push to talk"),
+    ],
+  },
+  {
     id: "voice-microphone",
     title: msg("Microphone"),
     to: "/settings/voice",

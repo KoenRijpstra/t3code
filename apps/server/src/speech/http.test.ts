@@ -554,3 +554,59 @@ effectIt.effect.each([
       });
     }),
 );
+
+effectIt.effect.each([false, true])(
+  "guards realtime speech session creation with operate scope (%s)",
+  (allowed) =>
+    Effect.gen(function* () {
+      const createRealtimeSession = vi.fn(() =>
+        Effect.succeed({
+          token: Redacted.make("ephemeral-token"),
+          expiresAt: 1_800_000_000,
+          url: "wss://api.x.ai/v1/realtime?model=grok-voice-latest",
+          model: "grok-voice-latest",
+        }),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
+          Layer.provide(speechHttpApiLayer),
+          Layer.provide(Layer.mock(OpenRouterSignIn.OpenRouterSignIn)({})),
+          Layer.provide(Layer.mock(MathSpeech.MathSpeech)({})),
+          Layer.provide(Layer.mock(ServerEnvironment.ServerEnvironment)({})),
+          Layer.provide(Layer.mock(LocalSpeechSynthesis.LocalSpeechSynthesis)({})),
+          Layer.provide(Layer.mock(CloudSpeech.CloudSpeech)({ createRealtimeSession })),
+          Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
+          Layer.provide(allowed ? principal(AuthOrchestrationOperateScope) : principal()),
+          Layer.provide(HttpServer.layerServices),
+          Layer.provide(dependencies),
+          Layer.provide(NodeServices.layer),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const context = yield* Layer.build(Layer.mergeAll(dependencies, NodeServices.layer));
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://localhost/api/voice/realtime/xai/session", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model: "grok-voice-latest" }),
+          }),
+          context,
+        ),
+      );
+      if (allowed) {
+        expect(response.status).toBe(200);
+        expect(createRealtimeSession).toHaveBeenCalledWith("xai", { model: "grok-voice-latest" });
+        expect(yield* Effect.promise(() => response.json())).toEqual({
+          token: "ephemeral-token",
+          expiresAt: 1_800_000_000,
+          url: "wss://api.x.ai/v1/realtime?model=grok-voice-latest",
+          model: "grok-voice-latest",
+        });
+      } else {
+        expect(response.status).toBe(403);
+        expect(createRealtimeSession).not.toHaveBeenCalled();
+      }
+    }),
+);

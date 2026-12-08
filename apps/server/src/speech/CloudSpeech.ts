@@ -1,6 +1,11 @@
 import {
+  DEFAULT_GROK_REALTIME_MODEL,
+  RealtimeSpeechError,
   SpeechSynthesisError,
   type CloudSpeechSynthesisProvider,
+  type RealtimeSpeechProvider,
+  type RealtimeSpeechSession,
+  type RealtimeSpeechSessionRequest,
   type SpeechSynthesisProvider,
   type SpeechSynthesisRequest,
   type SpeechSynthesisCatalog,
@@ -77,6 +82,17 @@ const decodeXaiSynthesisCatalog = Schema.decodeUnknownEffect(
     Schema.Struct({ voices: Schema.Array(Schema.Struct({ voice_id: Schema.String })) }),
   ),
 );
+
+const decodeXaiClientSecret = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    value: Schema.String.check(Schema.isMinLength(1)),
+    expires_at: Schema.Finite,
+  }),
+);
+
+const XAI_REALTIME_CLIENT_SECRETS_URL = "https://api.x.ai/v1/realtime/client_secrets";
+const XAI_REALTIME_WS_URL = "wss://api.x.ai/v1/realtime";
+const XAI_REALTIME_TOKEN_TTL_SECONDS = 300;
 
 const decodeOpenRouterSynthesisCatalog = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -319,6 +335,10 @@ export class CloudSpeech extends Context.Service<
       options: SpeechTranscriptionOptions,
       model?: string | undefined,
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
+    readonly createRealtimeSession: (
+      provider: RealtimeSpeechProvider,
+      request: RealtimeSpeechSessionRequest,
+    ) => Effect.Effect<RealtimeSpeechSession, RealtimeSpeechError | ServerSettingsError>;
   }
 >()("t3/speech/CloudSpeech") {}
 
@@ -873,6 +893,68 @@ export const layer = Layer.effect(
           }),
         ),
     );
-    return CloudSpeech.of({ configured, models, setKey, transcribe, synthesisModels, stream });
+    const createRealtimeSession = Effect.fn("CloudSpeech.createRealtimeSession")(
+      function* (provider: RealtimeSpeechProvider, input: RealtimeSpeechSessionRequest) {
+        const source = (yield* credentials)[provider];
+        const key = yield* resolveKey(
+          source,
+          (reason, cause) => new RealtimeSpeechError({ provider, reason, cause }),
+        );
+        const current = (yield* credentials)[provider];
+        if (!source || !current || !sameCredential(source, current))
+          return yield* new RealtimeSpeechError({
+            provider,
+            reason: current ? "key-changed" : "missing-key",
+          });
+        const unavailable = (cause?: unknown) =>
+          new RealtimeSpeechError({ provider, reason: "unavailable", cause });
+        const request = HttpClientRequest.post(XAI_REALTIME_CLIENT_SECRETS_URL).pipe(
+          authorize(provider, key),
+          HttpClientRequest.bodyJsonUnsafe({
+            expires_after: { seconds: XAI_REALTIME_TOKEN_TTL_SECONDS },
+          }),
+        );
+        const response = yield* execute(request).pipe(Effect.mapError(unavailable));
+        if (response.status < 200 || response.status >= 300)
+          return yield* new RealtimeSpeechError({
+            provider,
+            reason:
+              response.status === 429
+                ? "rate-limit"
+                : [401, 402, 403].includes(response.status)
+                  ? "rejected-key"
+                  : "unavailable",
+          });
+        const body = yield* response.json.pipe(
+          Effect.flatMap(decodeXaiClientSecret),
+          Effect.mapError(unavailable),
+        );
+        const model = input.model ?? DEFAULT_GROK_REALTIME_MODEL;
+        const url = `${XAI_REALTIME_WS_URL}?model=${encodeURIComponent(model)}`;
+        return {
+          token: Redacted.make(body.value),
+          expiresAt: body.expires_at,
+          url,
+          model,
+        };
+      },
+      (effect, provider) =>
+        effect.pipe(
+          Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(64 * 1024)),
+          Effect.timeoutOrElse({
+            duration: "10 seconds",
+            orElse: () => Effect.fail(new RealtimeSpeechError({ provider, reason: "unavailable" })),
+          }),
+        ),
+    );
+    return CloudSpeech.of({
+      configured,
+      models,
+      setKey,
+      transcribe,
+      synthesisModels,
+      stream,
+      createRealtimeSession,
+    });
   }),
 );

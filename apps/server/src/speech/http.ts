@@ -1,4 +1,4 @@
-import { SpeechSynthesisError } from "@t3tools/contracts";
+import { RealtimeSpeechError, SpeechSynthesisError } from "@t3tools/contracts";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
@@ -506,6 +506,21 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
                 ),
               ),
             );
+        }),
+      )
+      .handle(
+        "createRealtimeSession",
+        Effect.fn("environment.voice.createRealtimeSession")(function* (args) {
+          yield* guard(args.endpoint.name);
+          return yield* cloud.createRealtimeSession(args.params.provider, args.payload).pipe(
+            Effect.catchTags({
+              RealtimeSpeechError: (error) =>
+                Effect.fail(
+                  new RealtimeSpeechError({ provider: error.provider, reason: error.reason }),
+                ),
+              ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
+            }),
+          );
         }),
       );
   }),

@@ -144,6 +144,8 @@ import {
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
+import { ComposerRealtimeSpeechButton, RealtimeSpeechBar } from "./RealtimeSpeechBar";
+import { realtimeSpeechController } from "../../speech/realtimeSpeech";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -222,7 +224,7 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell } from "~/state/entities";
+import { readLatestAssistantMessageExcerpt, readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
@@ -2627,6 +2629,58 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+
+  const insertRealtimeSpeechText = useStableCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const current = promptRef.current;
+    const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
+    const next = `${current}${prefix}${trimmed}`;
+    applyPromptReplacement(0, current.length, next, {
+      expectedText: current,
+      focusEditorAfterReplace: false,
+    });
+  });
+
+  const sendRealtimeSpeechPrompt = useStableCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const current = promptRef.current;
+    applyPromptReplacement(0, current.length, trimmed, {
+      expectedText: current,
+      focusEditorAfterReplace: false,
+    });
+    promptRef.current = trimmed;
+    submitComposerStable();
+  });
+
+  const readRealtimeSpeechContext = useStableCallback(() => ({
+    projectTitle: projectName ?? null,
+    threadTitle: activeThread?.title ?? null,
+    branch: activeThread?.branch ?? null,
+    status: phase,
+    latestAssistantSummary: activeThreadId
+      ? readLatestAssistantMessageExcerpt(routeThreadRef)
+      : null,
+    projectWords: [],
+  }));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this active composer as the Grok Voice thread bridge while visible
+  useEffect(() => {
+    if (hiddenThread) return;
+    return realtimeSpeechController.registerThreadBridge({
+      key: composerDraftTargetKey,
+      getContext: readRealtimeSpeechContext,
+      sendToAgent: sendRealtimeSpeechPrompt,
+      insertIntoDraft: insertRealtimeSpeechText,
+    });
+  }, [
+    composerDraftTargetKey,
+    hiddenThread,
+    insertRealtimeSpeechText,
+    readRealtimeSpeechContext,
+    sendRealtimeSpeechPrompt,
+  ]);
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     formRef: composerFormRef,
@@ -4256,6 +4310,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
+          <RealtimeSpeechBar onInsertText={insertRealtimeSpeechText} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -4708,6 +4763,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         />
                       </>
                     ) : null}
+                    <ComposerRealtimeSpeechButton
+                      disabled={voiceInputActive}
+                      onBeforeStart={() => {
+                        if (speechInput.state.phase !== "idle") speechInput.cancel();
+                      }}
+                    />
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}

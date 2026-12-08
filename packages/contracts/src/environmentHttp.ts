@@ -11,6 +11,12 @@ import {
   SpeechSynthesisTimings,
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
+import {
+  RealtimeSpeechError,
+  RealtimeSpeechProvider,
+  RealtimeSpeechSession,
+  RealtimeSpeechSessionRequest,
+} from "./realtimeSpeech.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -1135,6 +1141,19 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       payload: EnvironmentSpeechPostProcessingRequest,
       success: EnvironmentSpeechPostProcessingResult,
       error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("createRealtimeSession", "/api/voice/realtime/:provider/session", {
+      headers: OptionalBearerHeaders,
+      params: Schema.Struct({ provider: RealtimeSpeechProvider }),
+      payload: RealtimeSpeechSessionRequest,
+      success: RealtimeSpeechSession,
+      error: [
+        ...EnvironmentScopedOperationErrors,
+        EnvironmentRequestInvalidError,
+        RealtimeSpeechError,
+      ],
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 

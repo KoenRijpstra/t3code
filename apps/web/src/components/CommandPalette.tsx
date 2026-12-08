@@ -73,6 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  AudioLinesIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -99,6 +100,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -121,7 +123,8 @@ import {
   copyPromptLink,
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
+import { realtimeSpeechController } from "../speech/realtimeSpeech";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -516,6 +519,10 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
+  const realtimeSpeech = useSyncExternalStore(
+    realtimeSpeechController.subscribe,
+    realtimeSpeechController.getSnapshot,
+  );
   const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
     reportFailure: false,
   });
@@ -1962,6 +1969,38 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:grok-voice-realtime",
+    searchTerms: [
+      "grok",
+      "xai",
+      "voice",
+      "speech",
+      "speech to speech",
+      "realtime",
+      "call",
+      "conversation",
+    ],
+    title:
+      realtimeSpeech.phase !== "idle" && realtimeSpeech.phase !== "error"
+        ? gt`End Grok voice conversation`
+        : gt`Start Grok voice conversation`,
+    icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      if (realtimeSpeech.phase !== "idle" && realtimeSpeech.phase !== "error") {
+        realtimeSpeechController.stop();
+        return;
+      }
+      const config = getClientSettings().realtimeSpeech;
+      if (config.provider === "xai" && config.environmentId !== null) {
+        void realtimeSpeechController.start();
+        return;
+      }
+      await navigate({ to: "/settings/voice" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

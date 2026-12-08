@@ -281,3 +281,52 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
 );
+
+it.effect("mints an xAI realtime client secret without exposing the API key", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        value: "xai-realtime-client-secret-test",
+        expires_at: 1_800_000_000,
+      }),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    const mint = (model?: string) =>
+      service
+        .createRealtimeSession("xai", model ? { model } : {})
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
+    expect(yield* Effect.flip(mint())).toMatchObject({ provider: "xai", reason: "missing-key" });
+    expect(upstream).not.toHaveBeenCalled();
+
+    yield* service.setKey("xai", Redacted.make("xai-secret-key"));
+    const session = yield* mint("grok-voice-3.0");
+    expect(Redacted.value(session.token)).toBe("xai-realtime-client-secret-test");
+    expect(session.expiresAt).toBe(1_800_000_000);
+    expect(session.model).toBe("grok-voice-3.0");
+    expect(session.url).toBe("wss://api.x.ai/v1/realtime?model=grok-voice-3.0");
+
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.x.ai/v1/realtime/client_secrets");
+    expect(init?.method).toBe("POST");
+    expect(init?.redirect).toBe("error");
+    expect(sentKey(init)).toBe("xai-secret-key");
+    const requestBody = JSON.parse(yield* Effect.promise(() => new Response(init?.body).text()));
+    expect(requestBody).toEqual({ expires_after: { seconds: 300 } });
+
+    upstream.mockResolvedValueOnce(new Response("unauthorized", { status: 401 }));
+    expect(yield* Effect.flip(mint())).toMatchObject({ provider: "xai", reason: "rejected-key" });
+
+    upstream.mockResolvedValueOnce(new Response("rate limited", { status: 429 }));
+    expect(yield* Effect.flip(mint())).toMatchObject({ provider: "xai", reason: "rate-limit" });
+  }),
+);

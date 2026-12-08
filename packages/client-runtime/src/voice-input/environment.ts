@@ -1,10 +1,16 @@
-import type { SpeechSynthesisProvider, SpeechSynthesisRequest } from "@t3tools/contracts";
+import type {
+  RealtimeSpeechProvider,
+  RealtimeSpeechSessionRequest,
+  SpeechSynthesisProvider,
+  SpeechSynthesisRequest,
+} from "@t3tools/contracts";
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
   CloudSpeechError,
+  RealtimeSpeechError,
   SPEECH_STREAM_PATH,
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
@@ -32,6 +38,7 @@ import { VoiceTranscriptionError } from "./transcription.ts";
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isCloudSpeechError = Schema.is(CloudSpeechError);
+const isRealtimeSpeechError = Schema.is(RealtimeSpeechError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
   ReturnType<typeof makeEnvironmentHttpApiGroupClient<G>>
@@ -523,3 +530,24 @@ export const removeSpeechSynthesisModel = (prepared: PreparedConnection, modelId
     path: (urls) => urls.removeSynthesisModel(),
     run: ({ client, headers }) => client.removeSynthesisModel({ headers, payload: { modelId } }),
   });
+
+/** Mints a short-lived ephemeral token for a realtime speech-to-speech session. */
+export const createRealtimeSpeechSession = (
+  prepared: PreparedConnection,
+  provider: RealtimeSpeechProvider,
+  payload: RealtimeSpeechSessionRequest = {},
+) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.createRealtimeSession({ params: { provider } }),
+    run: ({ client, headers }) =>
+      client.createRealtimeSession({ headers, params: { provider }, payload }),
+  }).pipe(
+    Effect.mapError((error) =>
+      error._tag === "RemoteEnvironmentAuthFetchError" && isRealtimeSpeechError(error.cause)
+        ? error.cause
+        : error,
+    ),
+  );

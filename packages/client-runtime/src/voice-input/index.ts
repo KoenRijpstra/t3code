@@ -49,6 +49,7 @@ export {
 
 export {
   cancelSpeechSynthesisModelDownload,
+  createRealtimeSpeechSession,
   downloadSpeechSynthesisModel,
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
@@ -58,3 +59,20 @@ export {
   removeSpeechSynthesisModel,
   startSpeechSynthesis,
 } from "./environment.ts";
+export {
+  GROK_REALTIME_SAMPLE_RATE,
+  base64ToPcm16Float32,
+  buildGrokRealtimeSessionUpdate,
+  createGrokRealtimeConnection,
+  float32ToPcm16Bytes,
+  normalizeGrokKeyterms,
+  pcm16BytesToFloat32,
+  resolveGrokLanguageHint,
+  type GrokRealtimeConnection,
+  type GrokRealtimeConnectionOptions,
+  type GrokRealtimePhase,
+  type GrokRealtimeSessionConfig,
+  type GrokRealtimeSocket,
+  type GrokRealtimeToolDefinition,
+  type GrokRealtimeTranscriptEntry,
+} from "./grokRealtime.ts";

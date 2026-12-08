@@ -361,6 +361,24 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
   );
 }
 
+/** Excerpt of the latest assistant message in a loaded thread, read on demand. */
+export function readLatestAssistantMessageExcerpt(
+  ref: ScopedThreadRef,
+  maxLength = 600,
+): string | null {
+  const messages = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection
+    .messages;
+  if (!messages || messages.length === 0) return null;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.role !== "assistant") continue;
+    const text = message.text.trim();
+    if (!text) continue;
+    return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
+  }
+  return null;
+}
+
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
